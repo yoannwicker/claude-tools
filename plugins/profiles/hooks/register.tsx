@@ -50,13 +50,24 @@ async function setProject($: EngineInterface, name: string) {
   return (set.exitCode === 0 ? set.stdout : set.stderr).trim()
 }
 
+// Opens a dialog pane; whether it is drawn. Its `focus` is granted only over an empty composer,
+// which /profile still fills while its hook runs: opened again once the command has returned,
+// so the pane takes the keys (otherwise they stay in the prompt and its list cannot be picked).
+async function openDialog($: EngineInterface, pane: { id: string; title: string; rows: number }) {
+  const args = { ...pane, focus: true, closeOnEscape: true } as const
+  const opened = await $.ui.open(args)
+  if (opened.isPlaced) $.clock.after(300, () => void $.ui.open(args))
+
+  return opened.isPlaced
+}
+
 // Opens the profile list, to switch (PICKER), to view (VIEWER), for the default (DEFAULTER)
 // or for the project's (PROJECTOR); whether it is drawn.
 async function openPicker($: EngineInterface, id: string) {
   const list = await profiles($)
-  const opened = await $.ui.open({ id, title: 'Profil Claude Code', focus: true, closeOnEscape: true, rows: list.length + 3 })
+  const isPlaced = await openDialog($, { id, title: 'Profil Claude Code', rows: list.length + 3 })
 
-  return opened.isPlaced && list.length > 0
+  return isPlaced && list.length > 0
 }
 
 // Leaves edit mode on `name`'s view, its draft dropped (or puts it in edit mode, empty).
@@ -75,7 +86,7 @@ async function openDetail($: EngineInterface, name: string, isEditing = false) {
   await setDraft($, name, isEditing ? {} : undefined)
   const rows = shown.stdout.trimEnd().split('\n').length + 4
 
-  return (await $.ui.open({ id: DETAIL + name, title: `Profil ${name}`, focus: true, closeOnEscape: true, rows })).isPlaced
+  return openDialog($, { id: DETAIL + name, title: `Profil ${name}`, rows })
 }
 
 export const register: Register = on => {
@@ -155,16 +166,14 @@ export const register: Register = on => {
     return { text: (text.stdout || text.stderr).trimEnd() + HINT }
   })
 
+  // One button per profile, all drawn (a Select stays folded on its value in the Herdr app, its
+  // other profiles out of reach): the arrows walk them, Enter, a click or its digit picks one.
   on('ui.render', { component: 'Pane', requestId: [PICKER, VIEWER, DEFAULTER, PROJECTOR] }, async ($, e) => {
-    const elements = $.ui.resolve(e)
-    const { Box, Text } = elements
-    // The mobile app draws no Select yet: /profile [show] <profil> there.
-    if (!('Select' in elements)) return <Text dimColor>{'Choix indisponible ici : /profile [show] <profil>.'}</Text>
-    const { Select } = elements
+    const { Box, Text, Button } = $.ui.resolve(e)
     const list = await profiles($)
     if (list.length === 0) return <Text dimColor>Aucun profil (claude-profile list n'a rien rendu).</Text>
     const label = (p: Profile) =>
-      `${p.name}${p.isCurrent ? ' (actuel)' : ''}${p.isDefault ? ' (par défaut)' : ''}${p.isProject ? ' (projet)' : ''}${p.description ? ` — ${p.description}` : ''}`
+      `${p.name}${p.isCurrent ? ' (actuel)' : ''}${p.isDefault ? ' (par défaut)' : ''}${p.isProject ? ' (projet)' : ''}`
     const pick = async (name: string) => {
       await $.ui.close({ id: e.requestId })
       if (e.requestId === VIEWER) await openDetail($, name)
@@ -178,19 +187,25 @@ export const register: Register = on => {
       [DEFAULTER]: 'Entrée : en faire le profil par défaut (nouvelles sessions de la fonction shell claude, cl ; reference : aucun)',
       [PROJECTOR]: 'Entrée : en faire le profil de ce projet (nouvelles sessions lancées ici, avant le profil par défaut)',
     }[e.requestId]
+    // The focus starts on the profile the dialog is about: the default, the project's, or the current one.
+    const marked = list.find(p => (e.requestId === DEFAULTER ? p.isDefault : e.requestId === PROJECTOR ? p.isProject : p.isCurrent))?.name ?? list[0].name
 
     return (
       <Box flexDirection="column">
-        <Select
-          key="profile"
-          label="Profil : "
-          autoFocus
-          options={list.map(p => ({ value: p.name, label: label(p) }))}
-          value={list.find(p => (e.requestId === DEFAULTER ? p.isDefault : e.requestId === PROJECTOR ? p.isProject : p.isCurrent))?.name}
-          onSelect={(name: string) => void pick(name)}
-        />
+        {list.map((p, i) => (
+          <Button
+            key={`profile:${p.name}`}
+            plain
+            {...(i < 9 ? { hotkey: String(i + 1) } : {})}
+            {...(p.name === marked ? { autoFocus: true as const } : {})}
+            onPress={() => void pick(p.name)}
+          >
+            {label(p)}
+            {p.description ? <Text dimColor>{` — ${p.description}`}</Text> : ''}
+          </Button>
+        ))}
         <Text dimColor>
-          {hint} · Échap : annuler
+          {hint} · ↑↓ : choisir · Échap : annuler
         </Text>
       </Box>
     )

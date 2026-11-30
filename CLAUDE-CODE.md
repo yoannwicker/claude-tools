@@ -601,9 +601,11 @@ environnement, donc son `CLAUDE_CONFIG_DIR`.
 
 Mod (`hooks/register.tsx`) :
 
-- sans argument : boîte de dialogue listant les profils (`claude-profile list`, l'actuel
-  présélectionné) ; Entrée relance la conversation dans celui choisi, Échap annule ; là
-  où elle ne peut s'afficher, la liste en texte ;
+- sans argument : boîte de dialogue listant les profils (`claude-profile list`), un
+  bouton par profil, tous affichés, le focus sur l'actuel ; les flèches passent de l'un à
+  l'autre, Entrée, un clic ou son chiffre relance la conversation dans celui choisi, Échap
+  annule ; là où elle ne peut s'afficher, la liste en texte. Elle prend le clavier une fois
+  la commande rendue (la demande de focus n'est accordée que sur un prompt vide) ;
 - `<nom>` : vérifie et génère le profil, dépose la demande de bascule puis quitte (voir
   [Bascule depuis une session](#bascule-depuis-une-session)) ; hors boucle, donne la
   relance manuelle ;
