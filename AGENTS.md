@@ -86,7 +86,8 @@ emplacement du rapport, comparaison avec le précédent).
 Ne jamais versionner (ni `./install.sh adopt`) : `~/.claude/.credentials.json`, `~/.claude.json` (tokens OAuth, état, serveurs MCP
 utilisateur), `~/.claude-profiles/` (dossiers de profils générés),
 `~/.claude/projects/` (transcripts, mémoire), `~/.claude/plugins/`,
-`~/.claude/skills/synced/`, `history.jsonl`, `~/.cursor/` (surcharges installées, état et
+`~/.claude/skills/synced/`, `history.jsonl`, `~/.local/state/session-analysis/` (état des
+sessions et base de constats par défaut, extraits de conversations), `~/.cursor/` (surcharges installées, état et
 authentification de Cursor), et dans `~/.config/herdr/` les `*.log`,
 `*.sock`, `session.json` ; `~/.config/herdr-app/` et `~/.config/herdr-core/` (état et réglages
 de l'app Herdr). Toujours `adopt` fichier par fichier, jamais un dossier.

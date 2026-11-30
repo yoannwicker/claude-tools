@@ -534,15 +534,34 @@ def herdr_open(ui, clone, path, label, argv):
 # --- notifications --------------------------------------------------------------------------
 
 def notify(title, body, action=None, urgency="normal"):
-    """Notification desktop ; `action` (argv) est lancé au clic. Rend la main tout de suite."""
+    """Notification desktop ; `action` (argv) est lancé au clic. Rend la main tout de suite.
+    Utilisable sans configure() (hors watcher) : la notification attend alors le clic dans
+    `python3 watchlib.py _notify`, et les tests lisent WATCHLIB_NOTIFY_LOG."""
     payload = {"title": title, "body": body, "action": action, "urgency": urgency}
-    log = os.environ.get(f"{S.env}_NOTIFY_LOG")  # tests
+    log = os.environ.get(f"{getattr(S, 'env', 'WATCHLIB')}_NOTIFY_LOG")  # tests
     if log:
         with open(log, "a", encoding="utf-8") as f:
             f.write(json.dumps(payload, ensure_ascii=False) + "\n")
         return
     print(f"notification : {title} — {body}")
-    detach([sys.executable, S.self, "_notify", json.dumps(payload)])
+    detach([sys.executable, getattr(S, "self", os.path.realpath(__file__)), "_notify", json.dumps(payload)])
+
+
+def open_claude(path, label, argv, cfg=None):
+    """Ouvre `argv` (une commande claude) sur `path`, hors watcher : herdr (app ou terminal)
+    s'il tourne, sinon un terminal. Retourne où (« herdr », « terminal ») ou None."""
+    ui = herdr_ui()
+    if ui:
+        try:
+            herdr_open(ui, path, path, label, argv)
+            return "app Herdr" if ui == "app" else "herdr"
+        except Exception:
+            pass
+    cmd = terminal_cmd(cfg or {}, path, argv)
+    if cmd:
+        detach(cmd, cwd=path)
+        return "terminal"
+    return None
 
 
 def detach(cmd, cwd=None, log=None):
@@ -1247,3 +1266,7 @@ def _main(cfg, args, events, handle):
     if args.cmd == "resume":
         with State() as state:
             return resume(cfg, state, args.target, args.kind)
+
+
+if __name__ == "__main__" and sys.argv[1:2] == ["_notify"]:  # notify() hors watcher
+    notify_wait(json.loads(sys.argv[2]))

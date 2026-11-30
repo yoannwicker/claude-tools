@@ -1,7 +1,10 @@
 {
   "name": "session-analysis",
-  "description": "Skills /session-analysis:report et /session-analysis:session : analyse des sessions d'agents avec AgentsView (30 derniers jours ou session en cours), ce qui s'est amélioré ou dégradé, pistes d'amélioration",
+  "description": "Skills /session-analysis:report et /session-analysis:session : analyse des sessions d'agents avec AgentsView (30 derniers jours ou session en cours), ce qui s'est amélioré ou dégradé, pistes d'amélioration ; feedback de session (/session-analysis:config, :feedback, :improve) : problèmes sur les skills, plugins, hooks et consignes classés seuls en fin de session dans une base de constats, décision et correction proposées au 3e cas identique",
   "author": {
     "name": "ywicker"
-  }
+  },
+  "dependencies": [
+    "gh-watch"
+  ]
 }

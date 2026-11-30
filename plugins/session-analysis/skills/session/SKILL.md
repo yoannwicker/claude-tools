@@ -3,7 +3,7 @@ name: session
 description: Bilan de la session Claude Code en cours avec AgentsView — note, échecs et refus, allers-retours, qualité des prompts — avec des pistes d'amélioration et des conseils
 argument-hint: "[identifiant de session]"
 disable-model-invocation: true
-allowed-tools: Bash(agentsview-up:*), Bash(session-analysis-collect:*), Bash(agentsview:*)
+allowed-tools: Bash(agentsview-up:*), Bash(session-analysis-collect:*), Bash(session-analysis-feedback:*), Bash(agentsview:*)
 ---
 
 Arguments : `$ARGUMENTS`
@@ -62,3 +62,7 @@ Court, en français :
    façon de travailler (prompt, découpage, vérification). 3 au plus, concrètes.
 5. **Conseil pour la suite de la session** s'il y en a un (ex. repartir d'une session
    neuve, préciser le critère de succès).
+6. **Constats récurrents** : si un problème de la session concerne une cible qui a déjà
+   des constats (`session-analysis-feedback list --all`), les citer (id, statut, nombre de
+   sessions) ; ceux au seuil se décident avec `/session-analysis:feedback`. La session sera
+   classée seule à sa fermeture si le feedback est activé pour le projet.

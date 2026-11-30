@@ -89,7 +89,7 @@ Portées par le plugin [`notify`](#notify).
 
 ## Skills
 
-Les skills `/pr`, `/br`, `/worktree` (et `branch-cleanup`, lancé par Claude après un merge) sont dans le plugin [`git-nav`](#git-nav), `/git-tidy:commits`, `:pr-sync`, `:ready` et `:approved-auto` dans [`git-tidy`](#git-tidy), `/gh-watch:auto-status`, `:board` et `:board-auto` dans [`gh-watch`](#gh-watch), `/session-analysis:report` et `:session` dans [`session-analysis`](#session-analysis), `/review:diff`, `:pr`, `:decisions`, `:manual`, `:feedback`, `:pr-auto` et `:feedback-auto` dans [`review`](#review). Un skill
+Les skills `/pr`, `/br`, `/worktree` (et `branch-cleanup`, lancé par Claude après un merge) sont dans le plugin [`git-nav`](#git-nav), `/git-tidy:commits`, `:pr-sync`, `:ready` et `:approved-auto` dans [`git-tidy`](#git-tidy), `/gh-watch:auto-status`, `:board` et `:board-auto` dans [`gh-watch`](#gh-watch), `/session-analysis:report`, `:session`, `:config`, `:analyze`, `:feedback` et `:improve` dans [`session-analysis`](#session-analysis), `/review:diff`, `:pr`, `:decisions`, `:manual`, `:feedback`, `:pr-auto` et `:feedback-auto` dans [`review`](#review). Un skill
 qui n'a pas sa place dans un plugin va dans `home/.claude/skills/` (relié par
 `./install.sh link`).
 
@@ -881,6 +881,11 @@ Les watchers et la commande `gh-watch` ne tournent que depuis un clone (liens po
 `./install.sh plugin <plugin>` ; les watchers importent `watchlib` depuis
 `plugins/gh-watch/lib/` du même clone).
 
+Hors watcher (sans `configure`), `watchlib` sert aussi à
+[`session-analysis`](#feedback-de-session) : `open_claude(chemin, libellé, argv)` ouvre une
+session Claude dans l'app Herdr ou herdr s'ils tournent, sinon dans un terminal, et
+`notify` attend le clic dans `python3 watchlib.py _notify` (tests : `WATCHLIB_NOTIFY_LOG`).
+
 #### Supervision
 
 - `gh-watch status` (défaut) : un bloc par watcher déclaré — timer actif ou non, intervalle,
@@ -1601,22 +1606,33 @@ profil, devenus morts, disparaissent à la régénération qui suit.
 **Rôle** : analyser l'usage des agents avec [AgentsView](https://agentsview.io) — rapport
 sur les 30 derniers jours (`/session-analysis:report`) et bilan de la session en cours
 (`/session-analysis:session`), avec ce qui s'est amélioré ou dégradé et des pistes
-d'amélioration. Les deux skills ne se lancent qu'à la demande
-(`disable-model-invocation`).
+d'amélioration ; et [feedback de session](#feedback-de-session) : les problèmes sur les
+skills, plugins, hooks et consignes sont classés seuls en fin de session dans une base de
+constats, et l'utilisateur n'est sollicité qu'au 3ᵉ cas identique. Les skills ne se lancent
+qu'à la demande (`disable-model-invocation`) ; le feedback est désactivé tant qu'il n'est pas
+réglé.
 
-**Fichiers** : `plugins/session-analysis/` (`skills/{report,session}/SKILL.md`,
-`bin/agentsview-up`, `bin/session-analysis-collect`, `setup.sh` : installe AgentsView,
-`status` note s'il manque ou ne tourne pas) ; hors du plugin, le binaire `agentsview`
-(`~/.local/bin`, ou `/usr/local/bin` s'il est inscriptible) et ses données
-(`~/.agentsview/`). **Activé dans** : le profil de référence et `lean` (pas `vidal`, profil harnais).
+**Fichiers** : `plugins/session-analysis/` (`skills/{report,session,config,analyze,feedback,improve}/SKILL.md`,
+`bin/agentsview-up`, `bin/session-analysis-collect`, `bin/session-analysis-feedback`,
+`bin/session-analysis-hook`, `lib/feedback.py`, `hooks/hooks.json`,
+`tests/feedback.test.py`, `setup.sh` : installe AgentsView, `status` note s'il manque ou ne
+tourne pas) ; hors du plugin, le binaire `agentsview` (`~/.local/bin`, ou `/usr/local/bin`
+s'il est inscriptible) et ses données (`~/.agentsview/`), les réglages du feedback
+(`.session-analysis.json` dans `~` et les projets) et son état
+(`~/.local/state/session-analysis/`). **Dépend de** : [`gh-watch`](#gh-watch) (ouverture
+de session et notification du feedback). **Activé dans** : le profil de référence et `lean`
+(pas `vidal`, profil harnais).
 
-**Prérequis** : `python3`, `curl` (installation d'AgentsView) ; Linux ou macOS. Les
+**Prérequis** : `python3`, `curl` (installation d'AgentsView), `git` ; Linux ou macOS. Les
 transcripts lus sont ceux de Claude Code ; les autres agents (Copilot…) ne sont vus qu'à
-travers AgentsView.
+travers AgentsView. **Cursor** : les hooks du feedback n'y font rien (`CURSOR_VERSION`).
+
+Tests : `python3 plugins/session-analysis/tests/feedback.test.py` (HOME de test, faux
+`claude`, notifications dans un fichier).
 
 #### Installation hors de ce dépôt
 
-Le plugin ne dépend pas du reste de la config :
+Le plugin ne dépend que de `gh-watch`, installé avec lui :
 
 ```bash
 claude plugin marketplace add yoannwicker/claude-tools   # ou un clone local
@@ -1645,7 +1661,9 @@ lui.
   AgentsView : `claude_tools`) — et transcripts des sessions de la période
   (`agentsview session list --include-source`, dédoublonnés par `uuid`). Écrit les réponses
   brutes, `transcripts.json` et `indicators.json`, le tableau d'indicateurs (mêmes clés à
-  chaque fois).
+  chaque fois), dont le bloc `feedback` tiré de la [base de constats](#feedback-de-session)
+  (constats vus sur la période par statut et angle, au seuil, régressions, cibles les plus
+  citées), en global et par projet.
 - `session --out <dossier> [<id>]` : resynchronise une session (par défaut la plus récente
   du dossier courant) et écrit `session.json`, `health.json` (note, pénalités) et
   `transcript.json`.
@@ -1660,8 +1678,8 @@ du mode auto, projet inconnu du MCP IntelliJ, échec `gh`/`gpr`), modèles.
 
 `/session-analysis:report [projet…] [--days N]` : collecte, puis rapport en français —
 méthode, vue d'ensemble, vue par projet, évolution (amélioré / dégradé / stable),
-constats avec un tableau par projet et une colonne *Concerné*, synthèse constats ×
-projets, pistes d'amélioration avec l'indicateur qui dira si elles ont marché. Le skill
+constats avec un tableau par projet et une colonne *Concerné*, retours de la base de
+constats (au seuil, reportés, rejetés, corrigés, régressions), synthèse constats × projets, pistes d'amélioration avec l'indicateur qui dira si elles ont marché. Le skill
 porte les règles d'analyse (vérifier une cause dans les transcripts : l'extrait de
 `signal-sessions` est le premier message de la session, pas l'appel en échec ; « trop peu
 pour conclure » sous 5 sessions notées…). Ce qui est propre au dépôt — où ranger le
@@ -1674,8 +1692,106 @@ conversation. Pour ce dépôt : [docs/README.md](docs/README.md).
 `/session-analysis:session [id]` : bilan court de la session en cours (identifiant donné au
 skill par `${CLAUDE_SESSION_ID}`) ou de celle passée en argument — note et pénalités,
 volume, échecs et refus avec leur cause, allers-retours, qualité des prompts, respect des
-consignes chargées —, puis 3 pistes au plus et un conseil pour la suite. Rendu dans la
-conversation, rien n'est écrit.
+consignes chargées —, puis 3 pistes au plus, un conseil pour la suite et les constats déjà
+connus des cibles en cause. Rendu dans la conversation, rien n'est écrit.
+
+#### Feedback de session
+
+Recueillir sans effort ni coût par tour les problèmes de la config (skills, plugins, hooks,
+consignes, MCP), reconnaître ceux qui reviennent, et ne solliciter l'utilisateur que sur un
+problème avéré : **3 sessions** avec le même constat. Conception :
+[docs/pistes-amelioration/1-feedback-sessions.md](docs/pistes-amelioration/1-feedback-sessions.md).
+
+```
+session ─ événement notable sur une cible observée ? ── non ──→ rien n'est écrit
+              │ oui (à la fermeture)
+              ▼
+   ~/.local/state/session-analysis/sessions/<id>.json   état local, temporaire
+              │ claude -p /session-analysis:analyze, en arrière-plan
+              ▼
+   base de constats : occurrence ajoutée à un constat, ou nouveau constat
+              │ 3 sessions sur un constat ouvert, ou régression
+              ▼
+   notification (clic) + rappel au démarrage → /session-analysis:feedback
+   Ouvrir (→ /session-analysis:improve) │ Reporter │ Rejeter │ Séparer
+```
+
+**Réglages** (`/session-analysis:config`, ou `session-analysis-feedback config …`) :
+`.session-analysis.json` à la racine du projet (dépôt principal, même depuis un worktree ;
+commitable) et dans `~`. Désactivé par défaut ; le fichier du projet l'emporte sur celui de
+`~`, et dans un fichier la clé la plus précise (cible exacte > plugin > `"*"`).
+
+```json
+{ "feedback": { "enabled": "on",
+                "targets": { "*": "off", "plugin:git-nav": "on", "hook:build-brief": "on" },
+                "base": "docs/feedback", "model": "sonnet" } }
+```
+
+`enabled` : projet observé (dans `~` : défaut pour tous, et `projects` : `{"*": "off",
+"claude_tools": "on"}`, nom AgentsView). `targets` : cibles observées, `skill:<nom>`,
+`plugin:<nom>`, `hook:<nom>`, `consigne:<fichier>`, `mcp:<nom>`, `session`, `"*"` ; une
+cible de plugin (`skill:git-nav:pr`, `hook:build-brief`) suit son `plugin:<nom>` sauf
+réglage exact. `base` : emplacement de la base, relatif au dossier du fichier (défaut
+`~/.local/state/session-analysis/`). `model` : modèle de l'analyse (`sonnet`). Dans `~`
+seulement, `claude` : commande lancée pour l'analyse (`claude`).
+
+**Hooks** (`hooks/hooks.json` → `bin/session-analysis-hook`, sans LLM, jamais bloquants) :
+
+- `SessionStart` : rappel des constats au seuil sans décision
+  (« N constat(s) récurrent(s) à décider … : /session-analysis:feedback ») ; purge des
+  états de plus de 30 jours.
+- `UserPromptSubmit` : un message `fb: …` est noté dans l'état de la session sans être
+  envoyé à Claude (refusé, avec une ligne d'explication, si le projet n'est pas observé).
+- `SessionEnd` : relit le transcript (dédoublonné par `uuid` ; reprise d'une session : la
+  suite seulement) et en tire les événements notables — erreurs et refus d'outils, refus de
+  hook, refus du mode auto, interruptions — avec leurs cibles : skill en cours (lancé par
+  `Skill` ou en commande), plugin d'un MCP (`mcp__plugin_<p>_…`) ou d'une commande de son
+  `bin/`, hook nommé dans le message de refus. Aucun événement sur une cible observée et
+  aucune note `fb:` : rien n'est écrit. Sinon l'état est écrit (événements, compteurs,
+  messages de l'utilisateur et commits de la session, coupés et masqués) et l'analyse lancée,
+  détachée : `claude -p --no-session-persistence --model <model> "/session-analysis:analyze
+  <id>"`, journal dans `~/.local/state/session-analysis/logs/`.
+
+Pas de hook à chaque tour : le transcript contient déjà tout, relu une fois à la fermeture.
+Anti-boucle : la session d'analyse porte `SESSION_ANALYSIS_ANALYZING=1`, qui fait sortir
+tous les hooks du plugin, et ne laisse pas de transcript ; une analyse en cours n'est pas
+relancée.
+
+**Base de constats** (`index.md` généré, `constats/<id>-<slug>.md`, verrou `.lock`) : un
+constat par problème, front matter (`id`, `cible`, `angle` parmi déclenchement, résultat,
+friction, consignes, outillage, manques, `description` d'une ligne qui sert à le
+reconnaître, `statut` ouvert / reporté / rejeté / corrigé, `depot` où vit la cible,
+`notifie`, `regression`), puis ses **occurrences** (date, projet, session, source
+`claude` ou `utilisateur`, extrait de 300 caractères au plus, secrets masqués : en-têtes
+`Authorization`, `token=`, identifiants d'URL, jetons GitHub, OpenAI, Slack, AWS, JWT) et
+ses **décisions**. Une occurrence par session ; une occurrence sur un constat corrigé le
+rouvre (régression). L'état des sessions reste toujours local ; la base se déplace par
+`base`, et peut être commitée (conflit sur `index.md` : garder un côté, la prochaine écriture
+le régénère). Les bases utilisées sont listées dans `~/.local/state/session-analysis/bases`
+(seuil, rappel et rapport les lisent toutes).
+
+**`session-analysis-feedback`**, seul à écrire dans la base : `config`, `list [--due]
+[--all] [--json]`, `show`, `new`, `occur`, `status`, `split`, `due`, `extract <session>`
+(matière de l'analyse), `done <session>`, `notify-due`, `locate <cible>` (dépôt de la
+cible : clone du marketplace d'un plugin installé depuis un dossier, sinon le projet),
+`open <id>` ; `--base` sinon la base du dossier courant, un id introuvable est cherché dans
+toutes les bases.
+
+**Skills** :
+
+- `/session-analysis:analyze <session>` — en arrière-plan, sans question : lit l'extrait,
+  garde au plus 6 problèmes sur des cibles observées (et les notes `fb:`), les rattache à un
+  constat de l'index (même cible et même cause) ou en crée un, puis `done` et `notify-due`.
+- `/session-analysis:feedback [id]` — constats au seuil, un par un : **Ouvrir** (dans le
+  dépôt de la cible : suit `improve` sur place, sinon `open` ouvre une session sur ce dépôt),
+  **Reporter** (reproposé au prochain rapport), **Rejeter** (raison notée ; les occurrences
+  suivantes s'ajoutent et le rapport les montre), **Séparer** (occurrences mal classées
+  vers un nouveau constat). Lancé par la notification (une par constat), le rappel au
+  démarrage, ou à la main.
+- `/session-analysis:improve <id>` — dans le dépôt de la cible : cause, correction proposée,
+  **Appliquer** / **Ajuster** / **Annuler**, commit (le push reste à demander), constat
+  passé à corrigé avec le commit.
+- `/session-analysis:config` — règle projets, cibles, base et modèle.
 
 ### `review`
 

@@ -123,7 +123,10 @@ demander une déconnexion/reconnexion de session.
   celles qui attendent depuis plus d'un jour ouvré (plugin `gh-watch`).
 - `/session-analysis:report [projet…]` : rapport sur les 30 derniers jours d'usage des
   agents (AgentsView), rangé dans `docs/analyses-sessions/` pour ce dépôt ;
-  `/session-analysis:session` : bilan de la session en cours (plugin `session-analysis`).
+  `/session-analysis:session` : bilan de la session en cours ; feedback de session : les
+  problèmes sur mes skills, plugins, hooks et consignes sont classés seuls en fin de session,
+  et au 3ᵉ cas identique une notification propose de corriger (`/session-analysis:feedback`),
+  réglé par `/session-analysis:config` (plugin `session-analysis`).
 - `dot` (lié dans `~/.local/bin`) : dérive git, état des liens et des plugins, `mise upgrade`,
   `herdr update`, `claude update`.
 - `./install.sh adopt <fichier>` : versionner un nouveau fichier de `$HOME` (déplacé dans
@@ -157,7 +160,9 @@ plugins/            plugins Claude Code, chacun avec son setup.sh s'il pose quel
                     notify/ (hooks et scripts des notifications desktop ; cursor/ : surcharge Cursor sous herdr),
                     herdr-session/ (hooks et shell/herdr-session.sh : reprise des sessions dans l'app Herdr ou herdr),
                     build-brief/ (consigne et garde-fou Gradle), session-analysis/ (skills
-                    /session-analysis:report et :session, bin/{agentsview-up,session-analysis-collect}),
+                    /session-analysis:report, :session, :config, :analyze, :feedback et :improve,
+                    bin/{agentsview-up,session-analysis-collect,session-analysis-feedback,session-analysis-hook},
+                    lib/feedback.py, hooks du feedback de session),
                     review/ (agents reviewer, challenger et mapper, skills /review:diff, :pr, :decisions, :manual, :feedback, :pr-auto et :feedback-auto,
                     bin/{review-post,review-watch,review-map-html}, timer systemd review-watch)
 profiles/           profils (<nom>.json : surcharge des plugins actifs du profil de référence — lean — ou d'une base — vidal : harnais —, voir `claude-profile`)

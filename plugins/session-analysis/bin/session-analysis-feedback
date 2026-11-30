@@ -1,0 +1,315 @@
+#!/usr/bin/env python3
+"""session-analysis-feedback — base de constats sur la config (skills, plugins, hooks,
+consignes, MCP), tirés des sessions par /session-analysis:analyze. Seul à écrire dans la base.
+
+  config [--json]                          réglages qui s'appliquent au dossier courant
+  config enabled on|off|unset [--global]   observer ce projet (--global : tous par défaut)
+  config project <nom> on|off|unset        projet observé ou non (dans ~/.session-analysis.json)
+  config target <cible> on|off|unset [--global]
+                                           cible observée : skill:git-nav:pr, plugin:git-nav, "*"…
+  config base <dossier>|unset [--global]   emplacement de la base de constats
+  config model <modèle>|unset [--global]   modèle de l'analyse en fin de session (sonnet)
+
+  list [--statut S] [--due] [--all] [--json]
+                                           constats de la base (--all : de toutes les bases)
+  show <id>                                un constat
+  new --cible C --angle A --description D --session ID --source S --extrait E
+      [--projet P] [--date J] [--cwd DOSSIER]
+                                           nouveau constat, avec sa première occurrence
+  occur <id> --session ID --source S --extrait E [--projet P] [--date J]
+                                           occurrence de plus (une par session ; rouvre un
+                                           constat corrigé : régression)
+  status <id> ouvert|reporté|rejeté|corrigé [--raison R] [--commit C]
+  split <id> --occurrences 2,3 --description D [--angle A]
+                                           sépare des occurrences mal classées
+  due [--json]                             constats au seuil (3 sessions, ou régression)
+
+  extract <session>                        matière de l'analyse d'une session (état local)
+  done <session>                           analyse finie : état local supprimé
+  notify-due                               notifie les constats au seuil pas encore notifiés
+  locate <cible> [--cwd DOSSIER]           dépôt où vit la cible
+  open <id>                                ouvre une session sur le dépôt de la cible,
+                                           lancée sur /session-analysis:feedback <id>
+
+Options communes : --base DOSSIER (sinon celle des réglages du dossier courant). Un id
+introuvable dans la base est cherché dans toutes les bases connues.
+"""
+import argparse, json, os, sys
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+sys.path.insert(0, os.path.join(os.path.dirname(HERE), "lib"))
+import feedback as fb  # noqa: E402
+
+
+def die(msg):
+    sys.exit(f"session-analysis-feedback: {msg}")
+
+
+def watchlib():
+    """watchlib du plugin gh-watch (dépendance) : à côté dans le clone, sinon installé."""
+    plugins = os.path.dirname(os.path.dirname(HERE))
+    candidates = [os.path.join(plugins, "gh-watch", "lib")]
+    path = (fb.installed_plugins().get("gh-watch") or {}).get("path")
+    if path:
+        candidates.append(os.path.join(path, "lib"))
+    for d in candidates:
+        if os.path.isfile(os.path.join(d, "watchlib.py")):
+            sys.path.insert(0, d)
+            import watchlib as w
+            return w
+    die("plugin gh-watch introuvable : ./install.sh plugin gh-watch")
+
+
+def base_of(a):
+    return os.path.normpath(os.path.abspath(a.base)) if getattr(a, "base", None) else fb.resolve()["base"]
+
+
+def constat(a):
+    base = base_of(a)
+    try:
+        return fb.find(base, a.id)
+    except fb.Error:
+        if getattr(a, "base", None):
+            raise
+    hits = [c for c in fb.all_constats() if c.get("id") == str(a.id).zfill(4)]
+    if len(hits) == 1:
+        return hits[0]
+    if hits:
+        raise fb.Error(f"constat {a.id} dans plusieurs bases : --base " + " | ".join(c["base"] for c in hits))
+    raise fb.Error(f"constat {a.id} introuvable (base {base})")
+
+
+def line(c):
+    flag = " ⚠ au seuil" if fb.due(c) else ""
+    reg = " (régression)" if c.get("regression") else ""
+    return (f"{c['id']}  {c.get('statut', '')}{reg}  {fb.cases(c)} session(s)  {c.get('cible', '')}  "
+            f"[{c.get('angle', '')}] {c.get('description', '')}{flag}")
+
+
+def public(c):
+    return {k: v for k, v in c.items() if k != "path"} | {"sessions": fb.cases(c), "au_seuil": fb.due(c)}
+
+
+# --- réglages ----------------------------------------------------------------------------------
+
+def cmd_config(a):
+    if not a.what:
+        cfg = fb.resolve()
+        if a.json:
+            print(json.dumps(cfg, ensure_ascii=False, indent=1))
+            return
+        print(f"projet {cfg['project']} : {'observé' if cfg['enabled'] else 'non observé'}")
+        print(f"base : {cfg['base']}")
+        print(f"modèle de l'analyse : {cfg['model']}")
+        for name, targets in zip(("projet", "~"), cfg["targets"]):
+            if targets:
+                print(f"cibles ({name}) : " + ", ".join(f"{k}={v}" for k, v in targets.items()))
+        print("fichiers : " + (", ".join(cfg["files"]) or "aucun (tout est désactivé)"))
+        return
+    scope = "global" if a.glob else "project"
+    value = lambda v: None if v == "unset" else v
+    if a.what == "enabled":
+        path = fb.set_config(scope, "enabled", value(a.args[0]))
+    elif a.what == "project":
+        path = fb.set_config("global", a.args[0], value(a.args[1]), sub="projects")
+    elif a.what == "target":
+        if a.args[0] != "*":
+            fb.check_target(a.args[0])
+        path = fb.set_config(scope, a.args[0], value(a.args[1]), sub="targets")
+    elif a.what in ("base", "model"):
+        path = fb.set_config(scope, a.what, value(a.args[0]))
+    print(f"réglé dans {path}")
+
+
+# --- base ------------------------------------------------------------------------------------
+
+def cmd_list(a):
+    rows = fb.all_constats() if a.all else fb.load_all(base_of(a))
+    rows = [c for c in rows if (not a.statut or c.get("statut") == a.statut) and (not a.due or fb.due(c))]
+    if a.json:
+        print(json.dumps([public(c) for c in rows], ensure_ascii=False, indent=1))
+    elif not rows:
+        print("aucun constat")
+    for c in [] if a.json else rows:
+        print(line(c) + (f"  ({c['base']})" if a.all else ""))
+
+
+def cmd_show(a):
+    c = constat(a)
+    print(f"{c['path']}\n")
+    with open(c["path"]) as f:
+        print(f.read())
+
+
+def occ(a):
+    return fb.occurrence(a.date, a.projet or fb.project_name(a.cwd), a.session, a.source, a.extrait)
+
+
+def cmd_new(a):
+    c = fb.new(base_of(a), a.cible, a.angle, a.description, occ(a), fb.locate(a.cible, a.cwd))
+    print(f"nouveau constat {line(c)}")
+
+
+def cmd_occur(a):
+    c = constat(a)
+    c, msg = fb.occur(c["base"], c["id"], occ(a))
+    print(f"{msg} : {line(c)}")
+
+
+def cmd_status(a):
+    c = constat(a)
+    c = fb.set_status(c["base"], c["id"], a.statut, a.raison or "", a.commit)
+    print(line(c))
+
+
+def cmd_split(a):
+    c = constat(a)
+    idx = {int(x) for x in a.occurrences.split(",") if x.strip()}
+    c, other = fb.split(c["base"], c["id"], idx, a.description, a.angle)
+    print(f"{line(c)}\n{line(other)}")
+
+
+def cmd_due(a):
+    rows = [c for c in fb.all_constats() if fb.due(c)]
+    if a.json:
+        print(json.dumps([public(c) for c in rows], ensure_ascii=False, indent=1))
+        return
+    for c in rows:
+        print(line(c))
+
+
+# --- analyse d'une session -------------------------------------------------------------------
+
+def cmd_extract(a):
+    s = fb.load_session(a.session)
+    if not s:
+        die(f"pas d'état local pour la session {a.session} (rien de notable, ou déjà analysée)")
+    out = [f"# Session {s['session']}", "",
+           f"- projet : {s['project']} ({s['cwd']})",
+           f"- début : {s.get('started') or '?'} ; fin : {s.get('ended') or '?'}",
+           f"- base de constats : {s['base']}", f"- skills lancés : {', '.join(dict.fromkeys(s.get('skills') or [])) or 'aucun'}", ""]
+    if s.get("notes"):
+        out += ["## Notes de l'utilisateur (fb:)", ""] + [f"- {n['at']} : {n['text']}" for n in s["notes"]] + [""]
+    out += ["## Événements notables", ""]
+    for e in s.get("events") or []:
+        seen = "observé" if e.get("observed") else "non observé"
+        out.append(f"- {e['at']} · {e['kind']} · {', '.join(e['targets'])} ({seen}) · {e['excerpt']}")
+    out += ["", "## Compteurs par cible", ""]
+    out += [f"- {t} : " + ", ".join(f"{k} {v}" for k, v in kinds.items()) for t, kinds in (s.get("counts") or {}).items()]
+    out += ["", "## Messages de l'utilisateur", ""] + [f"- {p['at']} : {p['text']}" for p in s.get("prompts") or []]
+    out += ["", "## Commits de la session", ""] + ([f"- {c}" for c in s.get("commits") or []] or ["- aucun"])
+    index = os.path.join(s["base"], "index.md")
+    out += ["", "## Constats existants (index de la base)", ""]
+    if os.path.isfile(index):
+        with open(index) as f:
+            out.append(f.read())
+    else:
+        out.append("base vide")
+    print("\n".join(out))
+
+
+def cmd_done(a):
+    s = fb.load_session(a.session)
+    if s:
+        with open(fb.session_path(a.session, ".done"), "w") as f:
+            f.write(str(s.get("offset") or 0))
+    fb.drop_session(a.session)
+    fb.purge_sessions()
+    print(f"session {a.session} : analyse terminée, état local supprimé")
+
+
+def cmd_notify_due(a):
+    rows = [c for c in fb.all_constats() if fb.due(c) and not c.get("notifie")]
+    if not rows:
+        print("aucun constat à notifier")
+        return
+    w = watchlib()
+    for c in rows:
+        what = "régression" if c.get("regression") else f"{fb.cases(c)} sessions"
+        w.notify(f"Constat récurrent : {c['cible']}", f"{c['description']}\n({what} ; clic : décider)",
+                 [sys.executable, os.path.realpath(__file__), "open", c["id"], "--base", c["base"]])
+        fb.mark_notified(c["base"], c["id"])
+        print(f"notifié : {line(c)}")
+
+
+def cmd_locate(a):
+    print(fb.locate(a.cible, a.cwd) or "")
+
+
+def cmd_open(a):
+    c = constat(a)
+    path = c.get("depot") if c.get("depot") and os.path.isdir(c["depot"]) else os.getcwd()
+    prompt = f"/session-analysis:feedback {c['id']}"
+    if os.path.realpath(c["base"]) != os.path.realpath(fb.resolve(path)["base"]):
+        prompt += f" --base {c['base']}"
+    cfg = fb.resolve(path)
+    w = watchlib()
+    where = w.open_claude(path, f"Constat {c['id']}", [*cfg["claude"].split(), prompt])
+    if not where:
+        die(f"ni herdr ni terminal pour ouvrir la session ; à la main : cd {path} && claude '{prompt}'")
+    print(f"session ouverte ({where}) : {path}")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    def p(name, *ids):
+        s = sub.add_parser(name)
+        s.add_argument("--base")
+        for i in ids:
+            s.add_argument(i)
+        return s
+
+    c = p("config")
+    c.add_argument("what", nargs="?", choices=["enabled", "project", "target", "base", "model"])
+    c.add_argument("args", nargs="*")
+    c.add_argument("--global", dest="glob", action="store_true")
+    c.add_argument("--json", action="store_true")
+    ls = p("list")
+    ls.add_argument("--statut", choices=fb.STATUSES)
+    ls.add_argument("--due", action="store_true")
+    ls.add_argument("--all", action="store_true")
+    ls.add_argument("--json", action="store_true")
+    p("show", "id")
+    for name, extra in (("new", ()), ("occur", ("id",))):
+        s = p(name, *extra)
+        if name == "new":
+            s.add_argument("--cible", required=True)
+            s.add_argument("--angle", required=True, choices=fb.ANGLES)
+            s.add_argument("--description", required=True)
+        s.add_argument("--session", required=True)
+        s.add_argument("--source", required=True, choices=fb.SOURCES)
+        s.add_argument("--extrait", required=True)
+        s.add_argument("--projet")
+        s.add_argument("--date")
+        s.add_argument("--cwd")
+    st = p("status", "id", "statut")
+    st.add_argument("--raison")
+    st.add_argument("--commit")
+    sp = p("split", "id")
+    sp.add_argument("--occurrences", required=True)
+    sp.add_argument("--description", required=True)
+    sp.add_argument("--angle", choices=fb.ANGLES)
+    p("due").add_argument("--json", action="store_true")
+    p("extract", "session")
+    p("done", "session")
+    p("notify-due")
+    lo = p("locate", "cible")
+    lo.add_argument("--cwd")
+    p("open", "id")
+    a = ap.parse_args()
+    if a.cmd == "config" and a.what:
+        need = {"enabled": 1, "project": 2, "target": 2, "base": 1, "model": 1}[a.what]
+        if len(a.args) != need:
+            ap.error(f"config {a.what} : {need} argument(s) attendu(s)")
+        if a.what in ("enabled", "project", "target") and a.args[-1] not in ("on", "off", "unset"):
+            ap.error(f"config {a.what} : on, off ou unset")
+    try:
+        globals()["cmd_" + a.cmd.replace("-", "_")](a)
+    except fb.Error as e:
+        die(str(e))
+
+
+if __name__ == "__main__":
+    main()
