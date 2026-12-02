@@ -280,6 +280,29 @@ class Hooks(Base):
         self.end([prompt("1", "bonjour")], sid="s")  # une note suffit à lancer l'analyse
         self.assertEqual(self.wait_args()[-1], "/session-analysis:analyze s")
 
+    def test_claude_notes(self):
+        r = self.fb("note", "consigne ambiguë", "--session", "n1")
+        self.assertIn("non actives", r.stdout)  # feedback désactivé : rien
+        self.assertIsNone(self.hook("SessionStart", {"session_id": "n1", "cwd": self.repo}))
+        self.enable({"*": "off"})
+        self.assertIn("non actives", self.fb("note", "x", "--session", "n1").stdout)  # notes off par défaut
+        self.fb("config", "notes", "on")
+        out = self.hook("SessionStart", {"session_id": "n1", "cwd": self.repo})
+        self.assertIn("session-analysis-feedback note", out["hookSpecificOutput"]["additionalContext"])
+        self.assertEqual(self.fb("note", "x", "--cible", "truc", "--session", "n1", ok=False).returncode, 1)
+        env = {**self.env, "CLAUDE_CODE_SESSION_ID": "n1"}
+        r = subprocess.run([sys.executable, FEEDBACK, "note", "étape 3 de /git-tidy:ready devinée", "--cible",
+                            "skill:git-tidy:ready"], cwd=self.repo, env=env, capture_output=True, text=True)
+        self.assertIn("noté", r.stdout)
+        r = subprocess.run([sys.executable, FEEDBACK, "note", "x"], cwd=self.repo, capture_output=True, text=True,
+                           env={**env, "SESSION_ANALYSIS_ANALYZING": "1"})
+        self.assertIn("session d'analyse", r.stdout)
+        extract = self.fb("extract", "n1").stdout
+        self.assertIn("Notes de Claude", extract)
+        self.assertIn("skill:git-tidy:ready : étape 3", extract)
+        self.end([prompt("1", "bonjour")], sid="n1")  # une note de Claude suffit à lancer l'analyse
+        self.assertEqual(self.wait_args()[-1], "/session-analysis:analyze n1")
+
     def test_session_start_reminder(self):
         self.assertIsNone(self.hook("SessionStart", {"session_id": "x", "cwd": self.repo}))
         self.fb("new", "--cible", "skill:git-nav:pr", "--angle", "résultat", "--description", "mauvais dépôt",

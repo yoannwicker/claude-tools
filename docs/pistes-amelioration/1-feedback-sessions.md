@@ -173,6 +173,12 @@ Doc : [CLAUDE-CODE.md, *Feedback de session*](../../CLAUDE-CODE.md#feedback-de-s
   problème répété dans une session ne compte qu'une fois ; une régression est annoncée tout
   de suite.
 
+- **Notes de Claude** (ajout, 2026-12-02) : le transcript ne montre pas ce qui coince sans
+  erreur (consigne ambiguë, étape devinée). Option `notes` (off par défaut) : une consigne
+  au démarrage fait noter ces cas par Claude (`session-analysis-feedback note`), classés à la
+  fermeture comme les autres observations. Contrepartie acceptée : un peu de contexte par
+  session, et un Claude qui se sait observé.
+
 ## Vérification
 
 - Tests du script sur un HOME de test : résolution de la config, création et occurrences,

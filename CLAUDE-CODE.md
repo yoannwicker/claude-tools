@@ -1724,7 +1724,7 @@ commitable) et dans `~`. Désactivé par défaut ; le fichier du projet l'emport
 ```json
 { "feedback": { "enabled": "on",
                 "targets": { "*": "off", "plugin:git-nav": "on", "hook:build-brief": "on" },
-                "base": "docs/feedback", "model": "sonnet" } }
+                "base": "docs/feedback", "model": "sonnet", "notes": "on" } }
 ```
 
 `enabled` : projet observé (dans `~` : défaut pour tous, et `projects` : `{"*": "off",
@@ -1732,14 +1732,16 @@ commitable) et dans `~`. Désactivé par défaut ; le fichier du projet l'emport
 `plugin:<nom>`, `hook:<nom>`, `consigne:<fichier>`, `mcp:<nom>`, `session`, `"*"` ; une
 cible de plugin (`skill:git-nav:pr`, `hook:build-brief`) suit son `plugin:<nom>` sauf
 réglage exact. `base` : emplacement de la base, relatif au dossier du fichier (défaut
-`~/.local/state/session-analysis/`). `model` : modèle de l'analyse (`sonnet`). Dans `~`
+`~/.local/state/session-analysis/`). `model` : modèle de l'analyse (`sonnet`). `notes` :
+notes de Claude pendant la session (`off` ; voir plus bas). Dans `~`
 seulement, `claude` : commande lancée pour l'analyse (`claude`).
 
 **Hooks** (`hooks/hooks.json` → `bin/session-analysis-hook`, sans LLM, jamais bloquants) :
 
 - `SessionStart` : rappel des constats au seuil sans décision
   (« N constat(s) récurrent(s) à décider … : /session-analysis:feedback ») ; purge des
-  états de plus de 30 jours.
+  états de plus de 30 jours ; si `notes` est `on` pour le projet, consigne courte donnée à
+  Claude (contexte ajouté, rien ailleurs).
 - `UserPromptSubmit` : un message `fb: …` est noté dans l'état de la session sans être
   envoyé à Claude (refusé, avec une ligne d'explication, si le projet n'est pas observé).
 - `SessionEnd` : relit le transcript (dédoublonné par `uuid` ; reprise d'une session : la
@@ -1747,12 +1749,22 @@ seulement, `claude` : commande lancée pour l'analyse (`claude`).
   hook, refus du mode auto, interruptions — avec leurs cibles : skill en cours (lancé par
   `Skill` ou en commande), plugin d'un MCP (`mcp__plugin_<p>_…`) ou d'une commande de son
   `bin/`, hook nommé dans le message de refus. Aucun événement sur une cible observée et
-  aucune note `fb:` : rien n'est écrit. Sinon l'état est écrit (événements, compteurs,
+  aucune note (`fb:` ou de Claude) : rien n'est écrit. Sinon l'état est écrit (événements, compteurs,
   messages de l'utilisateur et commits de la session, coupés et masqués) et l'analyse lancée,
   détachée : `claude -p --no-session-persistence --model <model> "/session-analysis:analyze
   <id>"`, journal dans `~/.local/state/session-analysis/logs/`.
 
 Pas de hook à chaque tour : le transcript contient déjà tout, relu une fois à la fermeture.
+
+**Notes de Claude** (`notes: on`) : le transcript ne montre que les traces (erreurs, refus,
+corrections) ; ce qui coince sans erreur — consigne ambiguë ou contradictoire, étape d'un
+skill devinée ou contournée, skill ou outil qui manquait — seul Claude le voit. La consigne
+donnée au démarrage lui fait lancer `session-analysis-feedback note "<ce qui a coincé>"
+--cible <type>:<nom>` (session : `$CLAUDE_CODE_SESSION_ID`), sans interrompre le travail.
+La note rejoint l'état de la session (source `claude`) et suffit à lancer l'analyse, qui la
+vérifie dans la session avant de la classer. Désactivées, ou sous la session d'analyse, la
+commande ne note rien. En mode auto, elle passe sans demande ; sinon, l'autoriser une fois
+(`Bash(session-analysis-feedback note:*)`).
 Anti-boucle : la session d'analyse porte `SESSION_ANALYSIS_ANALYZING=1`, qui fait sortir
 tous les hooks du plugin, et ne laisse pas de transcript ; une analyse en cours n'est pas
 relancée.
@@ -1771,7 +1783,7 @@ le régénère). Les bases utilisées sont listées dans `~/.local/state/session
 (seuil, rappel et rapport les lisent toutes).
 
 **`session-analysis-feedback`**, seul à écrire dans la base : `config`, `list [--due]
-[--all] [--json]`, `show`, `new`, `occur`, `status`, `split`, `due`, `extract <session>`
+[--all] [--json]`, `show`, `new`, `occur`, `status`, `split`, `due`, `note`, `extract <session>`
 (matière de l'analyse), `done <session>`, `notify-due`, `locate <cible>` (dépôt de la
 cible : clone du marketplace d'un plugin installé depuis un dossier, sinon le projet),
 `open <id>` ; `--base` sinon la base du dossier courant, un id introuvable est cherché dans
@@ -1780,7 +1792,8 @@ toutes les bases.
 **Skills** :
 
 - `/session-analysis:analyze <session>` — en arrière-plan, sans question : lit l'extrait,
-  garde au plus 6 problèmes sur des cibles observées (et les notes `fb:`), les rattache à un
+  garde au plus 6 problèmes sur des cibles observées (et les notes `fb:` et de Claude,
+  vérifiées dans la session), les rattache à un
   constat de l'index (même cible et même cause) ou en crée un, puis `done` et `notify-due`.
 - `/session-analysis:feedback [id]` — constats au seuil, un par un : **Ouvrir** (dans le
   dépôt de la cible : suit `improve` sur place, sinon `open` ouvre une session sur ce dépôt),
@@ -1791,7 +1804,7 @@ toutes les bases.
 - `/session-analysis:improve <id>` — dans le dépôt de la cible : cause, correction proposée,
   **Appliquer** / **Ajuster** / **Annuler**, commit (le push reste à demander), constat
   passé à corrigé avec le commit.
-- `/session-analysis:config` — règle projets, cibles, base et modèle.
+- `/session-analysis:config` — règle projets, cibles, base, modèle et notes de Claude.
 
 ### `review`
 

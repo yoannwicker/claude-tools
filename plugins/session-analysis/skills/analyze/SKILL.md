@@ -19,7 +19,8 @@ dans la base de constats, pour que les problèmes qui reviennent soient reconnus
 session-analysis-feedback extract <session>
 ```
 
-En-tête (projet, dossier, base), notes de l'utilisateur (`fb:`), événements notables
+En-tête (projet, dossier, base), notes de l'utilisateur (`fb:`) et de Claude pendant la
+session (ce qui a coincé sans erreur), événements notables
 (erreurs et refus d'outils, refus de hook, interruptions) avec leurs cibles, marquées
 **observé** ou non, compteurs, skills lancés, messages de l'utilisateur, commits, puis
 l'index des constats existants. Pas d'état local : le dire et s'arrêter.
@@ -33,6 +34,10 @@ fait de la session. Sources :
   rouge) n'est pas un problème de config : l'écarter ;
 - les notes `fb:` de l'utilisateur, quelle que soit leur cible : elles comptent toujours
   (source `utilisateur`) ;
+- les notes de Claude pendant la session (source `claude`) : consigne ambiguë, étape
+  devinée, outil qui manquait. Les vérifier dans les messages et les événements ; une note
+  qui ne tient pas (la consigne était claire, le travail a été refait pour une autre raison)
+  s'écarte ;
 - les messages de l'utilisateur qui corrigent Claude pendant un skill observé (« non »,
   « pas ça », consigne répétée, étape refaite).
 

@@ -9,6 +9,7 @@ consignes, MCP), tirés des sessions par /session-analysis:analyze. Seul à écr
                                            cible observée : skill:git-nav:pr, plugin:git-nav, "*"…
   config base <dossier>|unset [--global]   emplacement de la base de constats
   config model <modèle>|unset [--global]   modèle de l'analyse en fin de session (sonnet)
+  config notes on|off|unset [--global]     notes de Claude pendant la session (off)
 
   list [--statut S] [--due] [--all] [--json]
                                            constats de la base (--all : de toutes les bases)
@@ -24,6 +25,8 @@ consignes, MCP), tirés des sessions par /session-analysis:analyze. Seul à écr
                                            sépare des occurrences mal classées
   due [--json]                             constats au seuil (3 sessions, ou régression)
 
+  note <texte> [--cible C] [--session ID]  note de Claude pendant la session : ce qui coince
+                                           sans erreur (session : $CLAUDE_CODE_SESSION_ID)
   extract <session>                        matière de l'analyse d'une session (état local)
   done <session>                           analyse finie : état local supprimé
   notify-due                               notifie les constats au seuil pas encore notifiés
@@ -100,7 +103,7 @@ def cmd_config(a):
             return
         print(f"projet {cfg['project']} : {'observé' if cfg['enabled'] else 'non observé'}")
         print(f"base : {cfg['base']}")
-        print(f"modèle de l'analyse : {cfg['model']}")
+        print(f"modèle de l'analyse : {cfg['model']} ; notes de Claude : {'on' if cfg['notes'] else 'off'}")
         for name, targets in zip(("projet", "~"), cfg["targets"]):
             if targets:
                 print(f"cibles ({name}) : " + ", ".join(f"{k}={v}" for k, v in targets.items()))
@@ -116,7 +119,7 @@ def cmd_config(a):
         if a.args[0] != "*":
             fb.check_target(a.args[0])
         path = fb.set_config(scope, a.args[0], value(a.args[1]), sub="targets")
-    elif a.what in ("base", "model"):
+    elif a.what in ("base", "model", "notes"):
         path = fb.set_config(scope, a.what, value(a.args[0]))
     print(f"réglé dans {path}")
 
@@ -188,8 +191,11 @@ def cmd_extract(a):
            f"- projet : {s['project']} ({s['cwd']})",
            f"- début : {s.get('started') or '?'} ; fin : {s.get('ended') or '?'}",
            f"- base de constats : {s['base']}", f"- skills lancés : {', '.join(dict.fromkeys(s.get('skills') or [])) or 'aucun'}", ""]
-    if s.get("notes"):
-        out += ["## Notes de l'utilisateur (fb:)", ""] + [f"- {n['at']} : {n['text']}" for n in s["notes"]] + [""]
+    for source, title in (("utilisateur", "Notes de l'utilisateur (fb:)"), ("claude", "Notes de Claude pendant la session")):
+        notes = [n for n in s.get("notes") or [] if n.get("source", "utilisateur") == source]
+        if notes:
+            out += [f"## {title}", ""] + [f"- {n['at']}" + (f" · {n['cible']}" if n.get("cible") else "")
+                                          + f" : {n['text']}" for n in notes] + [""]
     out += ["## Événements notables", ""]
     for e in s.get("events") or []:
         seen = "observé" if e.get("observed") else "non observé"
@@ -206,6 +212,25 @@ def cmd_extract(a):
     else:
         out.append("base vide")
     print("\n".join(out))
+
+
+def cmd_note(a):
+    if os.environ.get(fb.ANALYZING):
+        print("session d'analyse : rien n'est noté")
+        return
+    sid = a.session or os.environ.get("CLAUDE_CODE_SESSION_ID")
+    if not sid:
+        die("session inconnue : --session <id>")
+    cfg = fb.resolve()
+    if not (cfg["enabled"] and cfg["notes"]):
+        print(f"notes de Claude non actives pour {cfg['project']} : rien n'est noté")
+        return
+    if a.cible:
+        fb.check_target(a.cible)
+    if not a.texte.strip():
+        die("note vide")
+    note = fb.add_note(sid, cfg, a.texte, "claude", a.cible)
+    print(f"noté pour l'analyse de fin de session : {note['text']}")
 
 
 def cmd_done(a):
@@ -262,7 +287,7 @@ def main():
         return s
 
     c = p("config")
-    c.add_argument("what", nargs="?", choices=["enabled", "project", "target", "base", "model"])
+    c.add_argument("what", nargs="?", choices=["enabled", "project", "target", "base", "model", "notes"])
     c.add_argument("args", nargs="*")
     c.add_argument("--global", dest="glob", action="store_true")
     c.add_argument("--json", action="store_true")
@@ -292,6 +317,9 @@ def main():
     sp.add_argument("--description", required=True)
     sp.add_argument("--angle", choices=fb.ANGLES)
     p("due").add_argument("--json", action="store_true")
+    no = p("note", "texte")
+    no.add_argument("--cible")
+    no.add_argument("--session")
     p("extract", "session")
     p("done", "session")
     p("notify-due")
@@ -300,10 +328,10 @@ def main():
     p("open", "id")
     a = ap.parse_args()
     if a.cmd == "config" and a.what:
-        need = {"enabled": 1, "project": 2, "target": 2, "base": 1, "model": 1}[a.what]
+        need = {"enabled": 1, "project": 2, "target": 2, "base": 1, "model": 1, "notes": 1}[a.what]
         if len(a.args) != need:
             ap.error(f"config {a.what} : {need} argument(s) attendu(s)")
-        if a.what in ("enabled", "project", "target") and a.args[-1] not in ("on", "off", "unset"):
+        if a.what in ("enabled", "project", "target", "notes") and a.args[-1] not in ("on", "off", "unset"):
             ap.error(f"config {a.what} : on, off ou unset")
     try:
         globals()["cmd_" + a.cmd.replace("-", "_")](a)

@@ -2,11 +2,12 @@
 """session-analysis-hook <SessionStart|UserPromptSubmit|SessionEnd> — hooks du plugin
 session-analysis, sans LLM. Lit le JSON du hook sur l'entrée standard.
 
-- SessionStart : rappelle les constats au seuil sans décision.
+- SessionStart : rappelle les constats au seuil sans décision ; si les notes de Claude sont
+  actives pour le projet (`notes`), lui donne la consigne de noter ce qui coince sans erreur.
 - UserPromptSubmit : un message « fb: … » est noté pour l'analyse de fin de session, sans
   être envoyé à Claude (refusé avec une ligne d'explication si le projet n'est pas observé).
 - SessionEnd : relit le transcript ; s'il y a des événements notables sur des cibles
-  observées (ou des notes fb:), écrit l'état local de la session et lance l'analyse en
+  observées (ou des notes : fb: de l'utilisateur, notes de Claude), écrit l'état local de la session et lance l'analyse en
   arrière-plan (claude -p /session-analysis:analyze). Sinon, rien n'est écrit.
 
 Sort tout de suite sous la session d'analyse (SESSION_ANALYSIS_ANALYZING) et sous Cursor.
@@ -26,10 +27,15 @@ def emit(data):
 def session_start(h):
     due = [c for c in fb.all_constats() if fb.due(c)]
     fb.purge_sessions()
+    out = {}
     if due:
         items = " ; ".join(f"{c['id']} {c['cible']}" for c in due[:3]) + (" …" if len(due) > 3 else "")
-        emit({"systemMessage": f"{len(due)} constat(s) récurrent(s) à décider ({items}) : "
-                               "/session-analysis:feedback"})
+        out["systemMessage"] = f"{len(due)} constat(s) récurrent(s) à décider ({items}) : /session-analysis:feedback"
+    cfg = fb.resolve(h.get("cwd") or os.getcwd())
+    if cfg["enabled"] and cfg["notes"]:
+        out["hookSpecificOutput"] = {"hookEventName": "SessionStart", "additionalContext": fb.NOTES_RULE}
+    if out:
+        emit(out)
 
 
 def prompt_submit(h):
@@ -46,11 +52,7 @@ def prompt_submit(h):
     if not note:
         emit({"decision": "block", "reason": "fb: vide, rien n'est noté."})
         return
-    sid = h.get("session_id")
-    s = fb.load_session(sid) or {"session": sid, "cwd": cwd, "project": cfg["project"], "base": cfg["base"],
-                                 "transcript": h.get("transcript_path"), "notes": []}
-    s.setdefault("notes", []).append({"at": fb.now(), "text": fb.mask(note)})
-    fb.save_session(s)
+    fb.add_note(h.get("session_id"), cfg, note, "utilisateur", transcript=h.get("transcript_path"))
     emit({"decision": "block", "reason": f"Noté pour l'analyse de fin de session : « {fb.mask(note, 120)} »"})
 
 

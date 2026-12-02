@@ -103,6 +103,7 @@ def resolve(cwd=None):
     return {"project": name, "cwd": cwd or os.getcwd(), "enabled": bool(enabled),
             "targets": [(proj or {}).get("targets") or {}, (glob or {}).get("targets") or {}],
             "base": os.path.normpath(base or state_dir()),
+            "notes": on((proj or {})["notes"] if "notes" in (proj or {}) else (glob or {}).get("notes")),
             "model": (proj or {}).get("model") or (glob or {}).get("model") or "sonnet",
             "claude": (glob or {}).get("claude") or "claude",
             "files": [p for p, c in ((proj_path, proj), (home_path, glob)) if c is not None]}
@@ -363,6 +364,28 @@ def save_session(data):
         json.dump(data, f, ensure_ascii=False, indent=1)
     os.replace(tmp, path)
     return path
+
+
+NOTES_RULE = (
+    "Feedback de session actif (plugin session-analysis) : si tu butes sur la config — consigne "
+    "ambiguë, contradictoire ou obsolète, étape d'un skill que tu as dû deviner ou contourner, "
+    "skill, hook ou outil qui manquait — sans qu'aucune erreur ne le montre, note-le en une phrase "
+    "factuelle : `session-analysis-feedback note \"<ce qui a coincé et ce que tu as fait>\" "
+    "--cible <type>:<nom>` (type skill, plugin, hook, consigne, mcp, session, autre). Sans "
+    "interrompre le travail ni en parler à l'utilisateur ; pas pour les erreurs d'outils (déjà "
+    "relevées) ni pour ce qui a bien marché.")
+
+
+def add_note(sid, cfg, text, source, target=None, transcript=None):
+    """Note pour l'analyse de fin de session (fb: de l'utilisateur, ou note de Claude)."""
+    s = load_session(sid) or {"session": sid, "cwd": cfg["cwd"], "project": cfg["project"],
+                              "base": cfg["base"], "transcript": transcript, "notes": []}
+    note = {"at": now(), "source": source, "text": mask(text)}
+    if target:
+        note["cible"] = target
+    s.setdefault("notes", []).append(note)
+    save_session(s)
+    return note
 
 
 def drop_session(sid):

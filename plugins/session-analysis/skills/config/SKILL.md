@@ -36,6 +36,12 @@ demander aussi la portée si elle n'est pas évidente : **ce projet** (fichier d
   (`docs/feedback` dans un projet). L'état des sessions en cours reste toujours local
   (`~/.local/state/session-analysis/sessions/`) ; seule la base se déplace. Les constats
   déjà notés ne sont pas déplacés : le dire.
+- **Notes de Claude** : `config notes on|off|unset [--global]` (`off` par défaut). Actives,
+  Claude reçoit au démarrage des sessions du projet une consigne courte : noter, avec
+  `session-analysis-feedback note`, ce qui coince sans laisser d'erreur (consigne ambiguë,
+  étape d'un skill devinée, outil qui manquait). Le seul moyen de voir ces problèmes
+  silencieux ; en contrepartie, quelques lignes de contexte par session et un Claude qui se
+  sait observé.
 - **Modèle** de l'analyse de fin de session : `config model <modèle> [--global]` (`sonnet`
   par défaut).
 
