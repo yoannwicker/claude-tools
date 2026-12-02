@@ -32,8 +32,11 @@ demander aussi la portée si elle n'est pas évidente : **ce projet** (fichier d
   `plugin:<nom>`, `hook:<nom>`, `consigne:<fichier>`, `mcp:<nom>`, `session`, ou `"*"` (tout
   le reste). Rien d'observé tant qu'aucune cible n'est `on` : proposer `"*"` à `on` pour
   tout observer, ou les plugins un par un.
-- **Base** : `config base <dossier>|unset [--global]`, relatif au dossier du fichier
-  (`docs/feedback` dans un projet). L'état des sessions en cours reste toujours local
+- **Base** : `config base <dossier>|<url>|unset [--global]`. Un dossier est relatif au dossier
+  du fichier (`docs/feedback` dans un projet). Une URL de dépôt git (GitHub, GitLab ; dépôt
+  privé : les extraits viennent des conversations) est clonée par l'outil et synchronisée
+  (pull, commit, push à chaque écriture) ; un dossier racine d'un dépôt git avec un dépôt
+  distant aussi ; un dossier dans un projet, jamais (l'utilisateur commite). L'état des sessions en cours reste toujours local
   (`~/.local/state/session-analysis/sessions/`) ; seule la base se déplace. Les constats
   déjà notés ne sont pas déplacés : le dire.
 - **Notes de Claude** : `config notes on|off|unset [--global]` (`off` par défaut). Actives,

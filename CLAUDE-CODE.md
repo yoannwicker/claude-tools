@@ -1778,13 +1778,33 @@ reconnaître, `statut` ouvert / reporté / rejeté / corrigé, `depot` où vit l
 `Authorization`, `token=`, identifiants d'URL, jetons GitHub, OpenAI, Slack, AWS, JWT) et
 ses **décisions**. Une occurrence par session ; une occurrence sur un constat corrigé le
 rouvre (régression). L'état des sessions reste toujours local ; la base se déplace par
-`base`, et peut être commitée (conflit sur `index.md` : garder un côté, la prochaine écriture
-le régénère). Les bases utilisées sont listées dans `~/.local/state/session-analysis/bases`
-(seuil, rappel et rapport les lisent toutes).
+`base`, et peut être commitée.
+
+**Base synchronisée par git** : `base` peut être un dossier ou l'URL d'un dépôt git (GitHub,
+GitLab : `git@github.com:yoannwicker/session-feedback.git`, `https://…`, `file://…`).
+Une URL est clonée au premier usage dans `~/.local/state/session-analysis/repos/<hôte>/<chemin>`
+(clone géré par l'outil). La synchronisation se détecte seule :
+
+| `base` | Git |
+|---|---|
+| URL, ou dossier racine d'un dépôt git qui a un dépôt distant | pull avant chaque lecture ou écriture, commit et push après chaque écriture |
+| Dossier à l'intérieur d'un dépôt (ex. `docs/feedback` d'un projet) | rien : jamais de commit sur la branche de travail, l'utilisateur commite |
+| Dossier hors git | rien |
+
+Dans une base synchronisée : message de commit parlant (`Constat 0007 (hook:build-brief) :
+…`), `.gitignore` posé au premier commit (`index.md`, `.lock` : `index.md` est régénéré après
+chaque pull, jamais de conflit dessus), pull et push en échec (hors ligne, conflit) sans
+bloquer l'écriture locale (avertissement ; le push suivant emporte tout), pull en arrière-plan
+au démarrage des sessions (`session-analysis-feedback sync --all`). Dépôt à garder privé : les
+extraits viennent des conversations. Deux machines qui créent un constat au même moment
+peuvent lui donner le même id ; rare, à corriger à la main.
+
+Les bases utilisées sont listées dans `~/.local/state/session-analysis/bases` : seuil, rappel
+et rapport les lisent toutes, et deux clones du même dépôt n'y comptent qu'une fois.
 
 **`session-analysis-feedback`**, seul à écrire dans la base : `config`, `list [--due]
 [--all] [--json]`, `show`, `new`, `occur`, `status`, `split`, `due`, `note`, `extract <session>`
-(matière de l'analyse), `done <session>`, `notify-due`, `locate <cible>` (dépôt de la
+(matière de l'analyse), `done <session>`, `notify-due`, `sync [--all]`, `locate <cible>` (dépôt de la
 cible : clone du marketplace d'un plugin installé depuis un dossier, sinon le projet),
 `open <id>` ; `--base` sinon la base du dossier courant, un id introuvable est cherché dans
 toutes les bases.

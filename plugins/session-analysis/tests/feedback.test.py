@@ -209,6 +209,59 @@ class Constats(Base):
         self.assertEqual(payload["action"][2:4], ["open", "0001"])
 
 
+class GitBase(Base):
+    def setUp(self):
+        super().setUp()
+        for k, v in (("NAME", "t"), ("EMAIL", "t@t")):
+            self.env[f"GIT_AUTHOR_{k}"] = self.env[f"GIT_COMMITTER_{k}"] = v
+        self.remote = os.path.join(self.tmp, "remote.git")
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", self.remote], check=True)
+
+    def git(self, cwd, *args):
+        return subprocess.run(["git", "-C", cwd, *args], check=True, capture_output=True, text=True,
+                              env=self.env).stdout
+
+    def new(self, *base):
+        self.fb("new", *base, "--cible", "hook:build-brief", "--angle", "friction", "--description",
+                "refuse --version", "--session", "s1", "--source", "claude", "--extrait", "x")
+
+    def test_url_base_is_cloned_and_synced(self):
+        self.fb("config", "base", f"file://{self.remote}", "--global")
+        self.new()  # dépôt distant vide : clone, premier commit, push
+        clone = json.loads(self.fb("config", "--json").stdout)["base"]
+        self.assertTrue(os.path.isdir(os.path.join(clone, ".git")))
+        self.assertIn("Constat 0001 (hook:build-brief)", self.git(self.remote, "log", "--format=%s"))
+        files = self.git(self.remote, "ls-tree", "-r", "--name-only", "HEAD")
+        self.assertIn(".gitignore", files)
+        self.assertNotIn("index.md", files)  # généré, jamais versionné
+        # une autre machine : un clone ordinaire, racine d'un dépôt → synchronisé aussi
+        other = os.path.join(self.tmp, "autre")
+        subprocess.run(["git", "clone", "-q", self.remote, other], check=True, capture_output=True)
+        self.fb("occur", "1", "--base", other, "--session", "s2", "--source", "claude", "--extrait", "y")
+        self.assertEqual(json.loads(self.fb("list", "--json").stdout)[0]["sessions"], 2)  # pull avant lecture
+        self.assertEqual(len(json.loads(self.fb("list", "--all", "--json").stdout)), 1)  # deux clones, un constat
+        self.assertEqual(self.git(clone, "status", "--porcelain"), "")
+        self.assertIn("synchronisée", self.fb("sync").stdout)
+
+    def test_folder_inside_a_project_is_never_committed(self):
+        self.git(self.repo, "remote", "add", "origin", self.remote)
+        self.fb("config", "base", "docs/feedback")
+        before = self.git(self.repo, "log", "--oneline")
+        self.new()
+        self.assertTrue(os.path.isfile(os.path.join(self.repo, "docs", "feedback", "index.md")))
+        self.assertEqual(self.git(self.repo, "log", "--oneline"), before)
+        self.assertIn("locale", self.fb("config").stdout)
+
+    def test_plain_folder(self):
+        self.fb("config", "base", "constats-locaux", "--global")
+        self.new()
+        self.assertTrue(os.path.isdir(os.path.join(self.home, "constats-locaux", "constats")))
+
+    def test_unreachable_url(self):
+        self.fb("config", "base", f"file://{self.tmp}/absent.git", "--global")
+        self.assertIn("clone de", self.fb("list", ok=False).stderr)
+
+
 class Hooks(Base):
     def enable(self, targets):
         self.config("project", {"enabled": "on", "targets": targets, "claude": self.fake})

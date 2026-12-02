@@ -179,6 +179,12 @@ Doc : [CLAUDE-CODE.md, *Feedback de session*](../../CLAUDE-CODE.md#feedback-de-s
   fermeture comme les autres observations. Contrepartie acceptée : un peu de contexte par
   session, et un Claude qui se sait observé.
 
+- **Base synchronisée par git** (ajout, 2026-12-02) : `base` peut être l'URL d'un dépôt
+  (clone géré par l'outil) ; une base qui est la racine d'un dépôt avec un dépôt distant est
+  synchronisée d'office (pull avant chaque lecture ou écriture, commit et push après), un
+  dossier dans un projet jamais. Utilisé avec `yoannwicker/session-feedback` (privé), réglé
+  dans `~/.session-analysis.json` pour tous les projets.
+
 ## Vérification
 
 - Tests du script sur un HOME de test : résolution de la config, création et occurrences,

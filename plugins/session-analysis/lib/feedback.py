@@ -5,7 +5,7 @@ lecture des transcripts, base de constats (index.md + constats/<id>-<slug>.md).
 Utilisé par bin/session-analysis-feedback (commandes), bin/session-analysis-hook (hooks)
 et bin/session-analysis-collect (bloc « feedback » du rapport).
 """
-import contextlib, datetime as dt, fcntl, json, os, re, subprocess, unicodedata
+import contextlib, datetime as dt, fcntl, json, os, re, subprocess, sys, unicodedata
 
 CONFIG = ".session-analysis.json"
 THRESHOLD = 3  # sessions distinctes sur un constat ouvert avant de solliciter l'utilisateur
@@ -95,14 +95,17 @@ def resolve(cwd=None):
         else:
             if "enabled" in glob:
                 enabled = on(glob["enabled"])
-    base = None
-    if proj and proj.get("base"):
-        base = os.path.join(os.path.dirname(proj_path), os.path.expanduser(proj["base"]))
-    elif glob and glob.get("base"):
-        base = os.path.join(home(), os.path.expanduser(glob["base"]))
+    base, remote = None, None
+    for conf, root in ((proj, os.path.dirname(proj_path or "")), (glob, home())):
+        if conf and conf.get("base"):
+            if is_url(conf["base"]):
+                remote, base = conf["base"], clone_path(conf["base"])
+            else:
+                base = os.path.join(root, os.path.expanduser(conf["base"]))
+            break
     return {"project": name, "cwd": cwd or os.getcwd(), "enabled": bool(enabled),
             "targets": [(proj or {}).get("targets") or {}, (glob or {}).get("targets") or {}],
-            "base": os.path.normpath(base or state_dir()),
+            "base": os.path.normpath(base or state_dir()), "remote": remote,
             "notes": on((proj or {})["notes"] if "notes" in (proj or {}) else (glob or {}).get("notes")),
             "model": (proj or {}).get("model") or (glob or {}).get("model") or "sonnet",
             "claude": (glob or {}).get("claude") or "claude",
@@ -564,14 +567,116 @@ def write_index(base):
         f.write("\n".join(lines) + "\n")
 
 
+BASE_IGNORE = "index.md\n.lock\n*.tmp\n"  # régénérés : jamais de conflit entre machines
+URL = re.compile(r"^(git@[^:]+:|ssh://|https?://|file://).+")
+
+
+def is_url(value):
+    return bool(URL.match(str(value)))
+
+
+def clone_path(url):
+    """Clone géré pour une base donnée par URL : repos/<hôte>/<chemin> dans l'état local."""
+    m = re.match(r"^git@([^:]+):(.+)$", url) or re.match(r"^\w+://(?:[^@/]+@)?([^/]*)/(.+)$", url)
+    host, path = (m.group(1), m.group(2)) if m else ("autre", url)
+    path = re.sub(r"\.git/?$", "", path.strip("/"))
+    return os.path.join(state_dir(), "repos", host or "local", *[slug(x) for x in path.split("/") if x])
+
+
+def ensure_clone(cfg):
+    """Base donnée par URL : la cloner au premier usage."""
+    if cfg.get("remote") and not os.path.isdir(os.path.join(cfg["base"], ".git")):
+        os.makedirs(os.path.dirname(cfg["base"]), exist_ok=True)
+        r = subprocess.run(["git", "clone", "-q", cfg["remote"], cfg["base"]], capture_output=True, text=True,
+                           timeout=120)
+        if r.returncode:
+            raise Error(f"clone de {cfg['remote']} impossible : {r.stderr.strip()[:300]}")
+    if cfg.get("remote"):
+        register_base(cfg["base"])
+    return cfg["base"]
+
+
+def git(base, *args, timeout=60):
+    try:
+        return subprocess.run(["git", "-C", base, *args], capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(args, 124, "", "délai dépassé")
+
+
+def synced(base):
+    """Base synchronisée : racine d'un dépôt git dédié qui a un dépôt distant. Un dossier dans
+    un projet n'est jamais synchronisé (pas de commit sur la branche de travail)."""
+    if not os.path.isdir(base):
+        return False
+    top = git(base, "rev-parse", "--show-toplevel")
+    if top.returncode or os.path.realpath(top.stdout.strip()) != os.path.realpath(base):
+        return False
+    return bool(git(base, "remote").stdout.split())
+
+
+def has_upstream(base):
+    return git(base, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}").returncode == 0
+
+
+def warn(msg):
+    print(f"session-analysis-feedback: {msg}", file=sys.stderr)
+
+
+def git_pull(base):
+    """Avant de lire ou d'écrire : récupérer ce que les autres machines ont poussé."""
+    if synced(base) and has_upstream(base):
+        r = git(base, "pull", "--rebase", "--autostash", "-q")
+        if r.returncode:
+            git(base, "rebase", "--abort")
+            warn(f"pull de la base en échec, on continue en local : {r.stderr.strip()[:200]}")
+
+
+def git_push(base, message=None):
+    """Après une écriture : commit puis push (ce qui n'a pas pu partir avant part aussi)."""
+    if not synced(base):
+        return
+    ignore = os.path.join(base, ".gitignore")
+    if not os.path.exists(ignore):
+        with open(ignore, "w") as f:
+            f.write(BASE_IGNORE)
+    git(base, "add", "-A", "--", ".")
+    if message and git(base, "diff", "--cached", "--quiet").returncode:
+        r = git(base, "commit", "-q", "-m", message)
+        if r.returncode:
+            warn(f"commit de la base en échec : {r.stderr.strip()[:200]}")
+            return
+    if not git(base, "rev-parse", "-q", "--verify", "HEAD").stdout.strip():
+        return  # dépôt vide, rien à pousser
+    ahead = git(base, "rev-list", "--count", "@{u}..HEAD")
+    if ahead.returncode == 0 and ahead.stdout.strip() == "0":
+        return
+    r = git(base, "push", "-q", "-u", "origin", "HEAD")
+    if r.returncode:
+        warn(f"push de la base en échec (repris à la prochaine écriture) : {r.stderr.strip()[:200]}")
+
+
 @contextlib.contextmanager
-def open_base(base):
-    """Base verrouillée ; index régénéré et base enregistrée à la sortie."""
+def open_base(base, message="Mise à jour des constats"):
+    """Base verrouillée, à jour du dépôt distant ; à la sortie : index régénéré, commit (et
+    push) selon la base, base enregistrée."""
     os.makedirs(constats_dir(base), exist_ok=True)
     with lock(os.path.join(base, ".lock")):
-        yield
+        git_pull(base)
+        ctx = {"message": message}
+        yield ctx  # l'appelant précise le message de commit
         write_index(base)
+        git_push(base, ctx["message"])
     register_base(base)
+
+
+def refresh(base):
+    """Base à jour du dépôt distant (pull, et push de ce qui attendait), index régénéré : il
+    n'est pas versionné, une autre machine a pu ajouter des constats."""
+    if os.path.isdir(base):
+        with lock(os.path.join(base, ".lock")):
+            git_pull(base)
+            write_index(base)
+            git_push(base)
 
 
 def occurrence(date, projet, session, source, extrait):
@@ -593,18 +698,19 @@ def new(base, target, angle, description, occ, depot=None):
     description = mask(description, 160)
     if not description:
         raise Error("description vide")
-    with open_base(base):
+    with open_base(base) as ctx:
         ids = [int(c["id"]) for c in load_all(base) if c.get("id", "").isdigit()]
         c = {"id": str(max(ids, default=0) + 1).zfill(4), "cible": target, "angle": angle,
              "description": description, "statut": "ouvert", "depot": depot, "cree": today(),
              "occurrences": [occ], "decisions": [], "base": base}
         write(c)
+        ctx["message"] = f"Constat {c['id']} ({target}) : {description}"
     return c
 
 
 def occur(base, cid, occ):
     """Ajoute une occurrence (une par session). Sur un constat corrigé : le rouvre."""
-    with open_base(base):
+    with open_base(base) as ctx:
         c = find(base, cid)
         if any(o["session"] == occ["session"] and o["session"] != "-" for o in c["occurrences"]):
             return c, "déjà noté pour cette session"
@@ -615,13 +721,14 @@ def occur(base, cid, occ):
             c["decisions"].append(f"{today()} · rouvert · régression")
             msg = "régression : constat rouvert"
         write(c)
+        ctx["message"] = f"Constat {c['id']} ({c['cible']}) : {msg}, {cases(c)} session(s)"
     return c, msg
 
 
 def set_status(base, cid, statut, reason="", commit=None):
     if statut not in STATUSES:
         raise Error(f"statut inconnu : {statut} ({', '.join(STATUSES)})")
-    with open_base(base):
+    with open_base(base) as ctx:
         c = find(base, cid)
         c["statut"] = statut
         if statut != "ouvert":
@@ -629,19 +736,21 @@ def set_status(base, cid, statut, reason="", commit=None):
         detail = " · ".join(x for x in (reason and mask(reason, 200), commit and f"commit {commit}") if x)
         c["decisions"].append(f"{today()} · {statut}" + (f" · {detail}" if detail else ""))
         write(c)
+        ctx["message"] = f"Constat {c['id']} ({c['cible']}) : {statut}" + (f" — {detail}" if detail else "")
     return c
 
 
 def mark_notified(base, cid):
-    with open_base(base):
+    with open_base(base) as ctx:
         c = find(base, cid)
         c["notifie"] = today()
         write(c)
+        ctx["message"] = f"Constat {c['id']} ({c['cible']}) : notifié"
 
 
 def split(base, cid, indexes, description, angle=None):
     """Sépare les occurrences `indexes` (1 = la première) dans un nouveau constat."""
-    with open_base(base):
+    with open_base(base) as ctx:
         c = find(base, cid)
         picked = [o for i, o in enumerate(c["occurrences"], 1) if i in indexes]
         if not picked or len(picked) == len(c["occurrences"]):
@@ -655,15 +764,31 @@ def split(base, cid, indexes, description, angle=None):
         c["decisions"].append(f"{today()} · séparé · occurrences {','.join(map(str, sorted(indexes)))} → {other['id']}")
         write(c)
         write(other)
+        ctx["message"] = f"Constat {c['id']} séparé : occurrences {','.join(map(str, sorted(indexes)))} → {other['id']}"
     return c, other
 
 
+def same_repo_key(url):
+    """git@github.com:o/r.git, https://github.com/o/r, file:///x/r.git → une même forme."""
+    url = re.sub(r"^git@([^:]+):", r"\1/", url.strip())
+    url = re.sub(r"^\w+://(?:[^@/]+@)?", "", url)
+    return re.sub(r"(\.git)?/*$", "", url).lower()
+
+
+def origin(base):
+    r = git(base, "remote", "get-url", "origin") if synced(base) else None
+    return same_repo_key(r.stdout) if r and r.returncode == 0 else None
+
+
 def all_constats():
-    """Constats de toutes les bases connues."""
-    out = []
+    """Constats de toutes les bases connues ; deux clones du même dépôt ne comptent qu'une fois."""
+    out, seen = [], set()
     for base in known_bases():
-        if os.path.isdir(constats_dir(base)):
-            out += load_all(base)
+        key = origin(base) or os.path.realpath(base)
+        if key in seen or not os.path.isdir(constats_dir(base)):
+            continue
+        seen.add(key)
+        out += load_all(base)
     return out
 
 

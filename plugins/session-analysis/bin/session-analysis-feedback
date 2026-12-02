@@ -7,7 +7,9 @@ consignes, MCP), tirés des sessions par /session-analysis:analyze. Seul à écr
   config project <nom> on|off|unset        projet observé ou non (dans ~/.session-analysis.json)
   config target <cible> on|off|unset [--global]
                                            cible observée : skill:git-nav:pr, plugin:git-nav, "*"…
-  config base <dossier>|unset [--global]   emplacement de la base de constats
+  config base <dossier>|<url>|unset [--global]
+                                           emplacement de la base de constats : dossier, ou
+                                           URL d'un dépôt git (clone géré par l'outil)
   config model <modèle>|unset [--global]   modèle de l'analyse en fin de session (sonnet)
   config notes on|off|unset [--global]     notes de Claude pendant la session (off)
 
@@ -31,11 +33,17 @@ consignes, MCP), tirés des sessions par /session-analysis:analyze. Seul à écr
   done <session>                           analyse finie : état local supprimé
   notify-due                               notifie les constats au seuil pas encore notifiés
   locate <cible> [--cwd DOSSIER]           dépôt où vit la cible
+  sync [--all]                             base à jour du dépôt distant (pull, push en attente)
   open <id>                                ouvre une session sur le dépôt de la cible,
                                            lancée sur /session-analysis:feedback <id>
 
 Options communes : --base DOSSIER (sinon celle des réglages du dossier courant). Un id
 introuvable dans la base est cherché dans toutes les bases connues.
+
+Une base qui est la racine d'un dépôt git avec un dépôt distant (dont le clone d'une base
+donnée par URL) est synchronisée : pull avant chaque lecture ou écriture, commit et push
+après chaque écriture. Un dossier hors git, ou à l'intérieur d'un projet, n'est jamais
+synchronisé.
 """
 import argparse, json, os, sys
 
@@ -64,7 +72,9 @@ def watchlib():
 
 
 def base_of(a):
-    return os.path.normpath(os.path.abspath(a.base)) if getattr(a, "base", None) else fb.resolve()["base"]
+    if getattr(a, "base", None):
+        return os.path.normpath(os.path.abspath(a.base))
+    return fb.ensure_clone(fb.resolve())
 
 
 def constat(a):
@@ -102,7 +112,10 @@ def cmd_config(a):
             print(json.dumps(cfg, ensure_ascii=False, indent=1))
             return
         print(f"projet {cfg['project']} : {'observé' if cfg['enabled'] else 'non observé'}")
-        print(f"base : {cfg['base']}")
+        sync = (f"clone de {cfg['remote']}" if cfg["remote"] else "") + (
+            " ; synchronisée (pull, commit, push)" if fb.synced(cfg["base"])
+            else " ; pas encore clonée" if cfg["remote"] else " ; locale, pas de synchronisation")
+        print(f"base : {cfg['base']} ({sync.strip(' ;')})")
         print(f"modèle de l'analyse : {cfg['model']} ; notes de Claude : {'on' if cfg['notes'] else 'off'}")
         for name, targets in zip(("projet", "~"), cfg["targets"]):
             if targets:
@@ -127,6 +140,8 @@ def cmd_config(a):
 # --- base ------------------------------------------------------------------------------------
 
 def cmd_list(a):
+    for base in fb.known_bases() if a.all else [base_of(a)]:
+        fb.refresh(base)
     rows = fb.all_constats() if a.all else fb.load_all(base_of(a))
     rows = [c for c in rows if (not a.statut or c.get("statut") == a.statut) and (not a.due or fb.due(c))]
     if a.json:
@@ -138,6 +153,7 @@ def cmd_list(a):
 
 
 def cmd_show(a):
+    fb.refresh(base_of(a))
     c = constat(a)
     print(f"{c['path']}\n")
     with open(c["path"]) as f:
@@ -173,6 +189,8 @@ def cmd_split(a):
 
 
 def cmd_due(a):
+    for base in fb.known_bases():
+        fb.refresh(base)
     rows = [c for c in fb.all_constats() if fb.due(c)]
     if a.json:
         print(json.dumps([public(c) for c in rows], ensure_ascii=False, indent=1))
@@ -204,9 +222,10 @@ def cmd_extract(a):
     out += [f"- {t} : " + ", ".join(f"{k} {v}" for k, v in kinds.items()) for t, kinds in (s.get("counts") or {}).items()]
     out += ["", "## Messages de l'utilisateur", ""] + [f"- {p['at']} : {p['text']}" for p in s.get("prompts") or []]
     out += ["", "## Commits de la session", ""] + ([f"- {c}" for c in s.get("commits") or []] or ["- aucun"])
+    fb.refresh(s["base"])
     index = os.path.join(s["base"], "index.md")
     out += ["", "## Constats existants (index de la base)", ""]
-    if os.path.isfile(index):
+    if os.path.isfile(index) and fb.load_all(s["base"]):
         with open(index) as f:
             out.append(f.read())
     else:
@@ -255,6 +274,13 @@ def cmd_notify_due(a):
                  [sys.executable, os.path.realpath(__file__), "open", c["id"], "--base", c["base"]])
         fb.mark_notified(c["base"], c["id"])
         print(f"notifié : {line(c)}")
+
+
+def cmd_sync(a):
+    bases = fb.known_bases() if a.all else [base_of(a)]
+    for base in bases:
+        fb.refresh(base)
+        print(f"{base} : " + ("synchronisée" if fb.synced(base) else "locale, rien à synchroniser"))
 
 
 def cmd_locate(a):
@@ -323,6 +349,7 @@ def main():
     p("extract", "session")
     p("done", "session")
     p("notify-due")
+    p("sync").add_argument("--all", action="store_true")
     lo = p("locate", "cible")
     lo.add_argument("--cwd")
     p("open", "id")
